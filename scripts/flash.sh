@@ -170,7 +170,7 @@ PORT_RESOLVED="$(pick_port)"
 echo "Using port: $PORT_RESOLVED"
 
 COMMON=(--chip "$CHIP" -p "$PORT_RESOLVED")
-FLASH_OPTS=(--flash-mode "$FLASH_MODE" --flash-freq "$FLASH_FREQ" --flash-size "$FLASH_SIZE")
+FLASH_OPTS=(--flash_mode "$FLASH_MODE" --flash_freq "$FLASH_FREQ" --flash_size "$FLASH_SIZE")
 
 run_cmd() {
   echo ""
@@ -181,7 +181,7 @@ run_cmd() {
 
 case "$ACTION" in
   erase)
-    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase-flash)
+    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase_flash)
     printf '%q ' "${CMD[@]}"; echo
     if [ "$ASSUME_YES" -eq 1 ] || { printf "Erase entire flash? [y/N] "; read -r a; [ "$a" = y ] || [ "$a" = Y ]; }; then
       run_cmd "${CMD[@]}"
@@ -193,7 +193,7 @@ case "$ACTION" in
       echo "No companion app firmware under $FIRMWARE_DIR (expected m5stack_unit_c6l_companion-*.bin)"
       exit 1
     fi
-    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write-flash "${FLASH_OPTS[@]}" "$APP_OFF" "$APP")
+    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write_flash "${FLASH_OPTS[@]}" "$APP_OFF" "$APP")
     printf '%q ' "${CMD[@]}"; echo
     run_cmd "${CMD[@]}"
     ;;
@@ -203,8 +203,8 @@ case "$ACTION" in
       echo "No companion merged firmware under $FIRMWARE_DIR (expected m5stack_unit_c6l_companion-*-merged.bin)"
       exit 1
     fi
-    ERASE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase-flash)
-    WRITE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write-flash "${FLASH_OPTS[@]}" "$MERGED_OFF" "$MERGED")
+    ERASE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase_flash)
+    WRITE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write_flash "${FLASH_OPTS[@]}" "$MERGED_OFF" "$MERGED")
     printf '%q ' "${ERASE_CMD[@]}"; echo
     printf '%q ' "${WRITE_CMD[@]}"; echo
     if [ "$ASSUME_YES" -eq 1 ] || { printf "Erase then write merged image? [y/N] "; read -r a; [ "$a" = y ] || [ "$a" = Y ]; }; then
