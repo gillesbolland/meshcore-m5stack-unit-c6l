@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Flash prebuilt hybrid companion firmware from firmware/ (no PlatformIO required).
+# Flash hybrid companion firmware (no PlatformIO required).
 # One image: BLE + USB + WiFi Mode (built from m5stack_unit_c6l_companion_radio_ble).
+# Images come from firmware-local/ (your own build via platformio.local.ini, git-ignored)
+# if it has any, otherwise from firmware/ (public prebuilt). Override with FIRMWARE_DIR=...
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-FIRMWARE_DIR="${REPO_ROOT}/firmware"
+if [ -z "${FIRMWARE_DIR:-}" ]; then
+  FIRMWARE_DIR="${REPO_ROOT}/firmware"
+  for f in "${REPO_ROOT}/firmware-local/"m5stack_unit_c6l_companion-*.bin; do
+    if [ -f "$f" ]; then FIRMWARE_DIR="${REPO_ROOT}/firmware-local"; break; fi
+  done
+fi
 
 CHIP=esp32c6
 FLASH_MODE=dio
@@ -128,7 +135,8 @@ usage() {
 Usage: $0 [--port PORT] [--update|--full|--erase] [--yes]
 
 Flashes the hybrid companion image (BLE + USB + WiFi Mode).
-Environment: PORT=/dev/...
+Uses firmware-local/ (local build) if present, else firmware/ (public prebuilt).
+Environment: PORT=/dev/...  FIRMWARE_DIR=/path/to/images
 EOF
 }
 
@@ -149,6 +157,7 @@ done
 if [ -z "$ACTION" ]; then
   print_download_hint
   echo "MeshCore Unit C6L companion flash  (esptool=$ESPTOOL_BIN)"
+  echo "Images from: ${FIRMWARE_DIR}"
   echo ""
   echo "  [1] Update (app only @ ${APP_OFF})"
   echo "  [2] Full flash (erase + merged @ ${MERGED_OFF})"

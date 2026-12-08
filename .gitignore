@@ -5,3 +5,7 @@ __pycache__/
 .DS_Store
 *.tmp
 out/
+
+# Local build overrides (WiFi credentials) and images built from them
+platformio.local.ini
+firmware-local/

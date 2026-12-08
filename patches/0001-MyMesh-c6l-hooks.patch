@@ -1,50 +1,6 @@
---- a/examples/companion_radio/MyMesh.h
-+++ b/examples/companion_radio/MyMesh.h
-@@ -76,12 +76,16 @@
- #define REQ_TYPE_KEEP_ALIVE             0x02
- #define REQ_TYPE_GET_TELEMETRY_DATA     0x03
- 
-+#define ADVERT_PATH_TABLE_SIZE   16
-+
- struct AdvertPath {
-   uint8_t pubkey_prefix[7];
-   uint8_t path_len;
-   char    name[32];
-   uint32_t recv_timestamp;
-   uint8_t path[MAX_PATH_SIZE];
-+  uint8_t type;                       // C6L: ADV_TYPE_* (for UI filters)
-+  uint8_t pub_key[PUB_KEY_SIZE];      // C6L: full key so device UI can add contact
- };
- 
- class MyMesh : public BaseChatMesh, public DataStoreHost {
-@@ -98,6 +102,16 @@
-   void loop();
-   void handleCmdFrame(size_t len);
-   bool advert();
-+  /** C6L: Add companion (ADV_TYPE_CHAT) from recently-heard table. Returns 0=fail, 1=added, 2=already known. */
-+  int  addContactFromRecent(const uint8_t* pub_key);
-+  /** C6L: Toggle favourite bit (flags LSB); persists via dirty timer. */
-+  bool setContactFavorite(const uint8_t* pub_key, bool favorite);
-+  /** C6L: Remove contact + blob (same as CMD_REMOVE_CONTACT). */
-+  bool removeContactUi(const uint8_t* pub_key);
-+  /** C6L: Delete all non-favourite contacts. Returns count removed. */
-+  int  eraseNonFavoriteContacts();
-+  /** C6L: Wipe FS + NVS (same as CMD_FACTORY_RESET). Caller must reboot; boot creates a new identity. */
-+  bool factoryReset();
-   void enterCLIRescue();
- 
-   int  getRecentlyHeard(AdvertPath dest[], int max_num);
-@@ -254,7 +268,6 @@
-   AckTableEntry expected_ack_table[EXPECTED_ACK_TABLE_SIZE]; // circular table
-   int next_ack_idx;
- 
--  #define ADVERT_PATH_TABLE_SIZE   16
-   AdvertPath advert_paths[ADVERT_PATH_TABLE_SIZE]; // circular table
- };
- 
 --- a/examples/companion_radio/MyMesh.cpp
 +++ b/examples/companion_radio/MyMesh.cpp
-@@ -381,6 +381,8 @@
+@@ -383,6 +383,8 @@ void MyMesh::onDiscoveredContact(ContactInfo &contact, bool is_new, uint8_t path
      }
  
      memcpy(p->pubkey_prefix, contact.id.pub_key, sizeof(p->pubkey_prefix));
@@ -53,10 +9,38 @@
      strcpy(p->name, contact.name);
      p->recv_timestamp = getRTCClock()->getCurrentTime();
      p->path_len = mesh::Packet::copyPath(p->path, path, path_len);
-@@ -2261,6 +2263,95 @@
+@@ -2612,6 +2614,123 @@ void MyMesh::loop() {
    }
  }
  
++static int c6l_sort_by_recent(const void *a, const void *b) {
++  return ((AdvertPath *) b)->recv_timestamp - ((AdvertPath *) a)->recv_timestamp;
++}
++
++int MyMesh::getRecentlyHeard(AdvertPath dest[], int max_num) {
++  if (max_num > ADVERT_PATH_TABLE_SIZE) max_num = ADVERT_PATH_TABLE_SIZE;
++  qsort(advert_paths, ADVERT_PATH_TABLE_SIZE, sizeof(advert_paths[0]), c6l_sort_by_recent);
++
++  for (int i = 0; i < max_num; i++) {
++    dest[i] = advert_paths[i];
++  }
++  return max_num;
++}
++
++bool MyMesh::advert() {
++  mesh::Packet* pkt;
++  if (_prefs.advert_loc_policy == ADVERT_LOC_NONE) {
++    pkt = createSelfAdvert(_prefs.node_name);
++  } else {
++    pkt = createSelfAdvert(_prefs.node_name, sensors.node_lat, sensors.node_lon);
++  }
++  if (pkt) {
++    sendZeroHop(pkt);
++    return true;
++  }
++  return false;
++}
++
 +int MyMesh::addContactFromRecent(const uint8_t* pub_key) {
 +  // C6L: OLED Advert long-press → add ADV_TYPE_CHAT from recently-heard
 +  if (!pub_key) return 0;
@@ -149,3 +133,52 @@
  // To check if there is pending work
  bool MyMesh::hasPendingWork() const {
    return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0;
+--- a/examples/companion_radio/MyMesh.h
++++ b/examples/companion_radio/MyMesh.h
+@@ -76,12 +76,16 @@
+ #define REQ_TYPE_KEEP_ALIVE             0x02
+ #define REQ_TYPE_GET_TELEMETRY_DATA     0x03
+ 
++#define ADVERT_PATH_TABLE_SIZE   16
++
+ struct AdvertPath {
+   uint8_t pubkey_prefix[7];
+   uint8_t path_len;
+   char    name[32];
+   uint32_t recv_timestamp;
+   uint8_t path[MAX_PATH_SIZE];
++  uint8_t type;                       // C6L: ADV_TYPE_* (for UI filters)
++  uint8_t pub_key[PUB_KEY_SIZE];      // C6L: full key so device UI can add contact
+ };
+ 
+ class MyMesh : public BaseChatMesh, public DataStoreHost {
+@@ -99,6 +103,21 @@ public:
+ 
+   void loop();
+   void handleCmdFrame(size_t len);
++  /** C6L: zero-hop self advert (removed upstream in 1.18; device UI still uses it). */
++  bool advert();
++  /** C6L: Add companion (ADV_TYPE_CHAT) from recently-heard table. Returns 0=fail, 1=added, 2=already known. */
++  int  addContactFromRecent(const uint8_t* pub_key);
++  /** C6L: Toggle favourite bit (flags LSB); persists via dirty timer. */
++  bool setContactFavorite(const uint8_t* pub_key, bool favorite);
++  /** C6L: Remove contact + blob (same as CMD_REMOVE_CONTACT). */
++  bool removeContactUi(const uint8_t* pub_key);
++  /** C6L: Delete all non-favourite contacts. Returns count removed. */
++  int  eraseNonFavoriteContacts();
++  /** C6L: Wipe FS + NVS (same as CMD_FACTORY_RESET). Caller must reboot; boot creates a new identity. */
++  bool factoryReset();
++
++  /** C6L: recently-heard adverts, newest first (removed upstream in 1.18). */
++  int  getRecentlyHeard(AdvertPath dest[], int max_num);
+ 
+   void enterCLIRescue() override;
+   void savePrefs() override {
+@@ -262,7 +281,6 @@ private:
+   AckTableEntry expected_ack_table[EXPECTED_ACK_TABLE_SIZE]; // circular table
+   int next_ack_idx;
+ 
+-  #define ADVERT_PATH_TABLE_SIZE   16
+   AdvertPath advert_paths[ADVERT_PATH_TABLE_SIZE]; // circular table
+ };
+ 

@@ -133,7 +133,26 @@ for p in "${REPO_ROOT}/patches/"*.patch; do
 done
 shopt -u nullglob
 
-mkdir -p "${REPO_ROOT}/firmware" out
+# Local overrides (WiFi credentials, table sizes, ...): repo-root platformio.local.ini,
+# git-ignored. MeshCore's platformio.ini loads it via extra_configs. If it defines
+# [env:<companion env>_local], that env is built and its images go to the git-ignored
+# firmware-local/ (they may contain WiFi credentials); firmware/ (public prebuilt) is untouched.
+LOCAL_INI="${REPO_ROOT}/platformio.local.ini"
+LOCAL_ENV="${COMPANION_ENV}_local"
+BUILD_ENV="${COMPANION_ENV}"
+OUT_DIR="${REPO_ROOT}/firmware"
+ART_SUFFIX=""
+if [ -f "$LOCAL_INI" ]; then
+  echo "==> Local overrides: ${LOCAL_INI}"
+  cp "$LOCAL_INI" platformio.local.ini
+  if grep -q "^\[env:${LOCAL_ENV}\]" "$LOCAL_INI"; then
+    BUILD_ENV="$LOCAL_ENV"
+    OUT_DIR="${REPO_ROOT}/firmware-local"
+    ART_SUFFIX="-local"
+  fi
+fi
+
+mkdir -p "$OUT_DIR" out
 USER_PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS:-}"
 
 # Public artifact version (MeshCore-aligned), e.g. v1.17.1
@@ -143,21 +162,22 @@ case "$PUB_VER" in
   *) PUB_VER="v${PUB_VER}" ;;
 esac
 
-echo "---- Building hybrid companion (${COMPANION_ENV}) ----"
+echo "---- Building hybrid companion (${BUILD_ENV}) ----"
 export PLATFORMIO_BUILD_FLAGS="${USER_PLATFORMIO_BUILD_FLAGS}"
 export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS} -DFIRMWARE_BUILD_DATE='\"${FIRMWARE_BUILD_DATE}\"' -DFIRMWARE_VERSION='\"${FIRMWARE_VERSION_STRING}\"'"
-pio run -e "${COMPANION_ENV}" -j 1
-pio run -t mergebin -e "${COMPANION_ENV}" -j 1
+pio run -e "${BUILD_ENV}" -j 1
+pio run -t mergebin -e "${BUILD_ENV}" -j 1
 
 # Remove previous bins so only companion remains
-rm -f "${REPO_ROOT}/firmware/"*.bin
-APP_OUT="${REPO_ROOT}/firmware/m5stack_unit_c6l_companion-${PUB_VER}.bin"
-MERGED_OUT="${REPO_ROOT}/firmware/m5stack_unit_c6l_companion-${PUB_VER}-merged.bin"
-cp ".pio/build/${COMPANION_ENV}/firmware.bin" "$APP_OUT"
-cp ".pio/build/${COMPANION_ENV}/firmware-merged.bin" "$MERGED_OUT"
+rm -f "${OUT_DIR}/"*.bin
+APP_OUT="${OUT_DIR}/m5stack_unit_c6l_companion-${PUB_VER}${ART_SUFFIX}.bin"
+MERGED_OUT="${OUT_DIR}/m5stack_unit_c6l_companion-${PUB_VER}${ART_SUFFIX}-merged.bin"
+cp ".pio/build/${BUILD_ENV}/firmware.bin" "$APP_OUT"
+cp ".pio/build/${BUILD_ENV}/firmware-merged.bin" "$MERGED_OUT"
 cp "$APP_OUT" "out/$(basename "$APP_OUT")"
 cp "$MERGED_OUT" "out/$(basename "$MERGED_OUT")"
 
+if [ -z "$ART_SUFFIX" ]; then
 cat > "${REPO_ROOT}/firmware/README.md" <<EOF
 # Prebuilt firmware
 
@@ -176,7 +196,26 @@ Flash with \`../scripts/flash.sh\`.
 
 **WiFi:** this prebuilt has no baked-in SSID. Rebuild with \`-D WIFI_SSID=...\` / \`-D WIFI_PWD=...\` (see docs).
 EOF
+else
+cat > "${OUT_DIR}/README.md" <<EOF
+# Local firmware (git-ignored)
+
+Hybrid **companion** built from \`../platformio.local.ini\` (env \`${BUILD_ENV}\`).
+These images may contain WiFi credentials: do not commit or share them.
+
+- **MeshCore pin:** \`${MESHCORE_TAG}\`
+- **Build stamp:** \`${FIRMWARE_VERSION_STRING}\`
+- **Build date:** ${FIRMWARE_BUILD_DATE}
+
+| File | Use |
+|------|-----|
+| \`$(basename "$APP_OUT")\` | App update @ \`0x10000\` |
+| \`$(basename "$MERGED_OUT")\` | Full flash @ \`0x0\` |
+
+Flash with \`../scripts/flash.sh\` (prefers this folder over \`../firmware/\`).
+EOF
+fi
 
 echo ""
-echo "Artifacts written to ${REPO_ROOT}/firmware/"
-ls -la "${REPO_ROOT}/firmware/"*.bin
+echo "Artifacts written to ${OUT_DIR}/"
+ls -la "${OUT_DIR}/"*.bin

@@ -8,12 +8,12 @@ Out-of-tree **overlay** + **prebuilt hybrid companion** for the [M5Stack Unit C6
 
 One firmware image: **BLE + USB + WiFi** (switch Mode on the OLED). This repository does **not** vendor MeshCore’s source tree.
 
-**Pinned MeshCore tag:** `companion-v1.17.1` (see [`COMPAT.json`](COMPAT.json)). “Latest MeshCore” may break patches.
+**Pinned MeshCore tag:** `companion-v1.19.0` (see [`COMPAT.json`](COMPAT.json)). “Latest MeshCore” may break patches.
 
 ## Quick flash
 
 ```bash
-git clone https://github.com/gillesbolland/meshcore-m5stack-unit-c6l.git
+git clone https://github.com/davehope/meshcore-m5stack-unit-c6l.git
 cd meshcore-m5stack-unit-c6l
 ./scripts/flash.sh
 ```
@@ -30,26 +30,30 @@ Download mode: hold Unit C6L **Reset** ~3s. Use a USB data cable.
 
 The published prebuilt has the WiFi Mode UI but **no SSID baked in**. To use WiFi:
 
-1. Rebuild with your network credentials (example `platformio.local.ini` next to MeshCore root after overlay, or pass flags to PlatformIO):
+1. Create **`platformio.local.ini` in the repo root** (next to this README).
 
    ```ini
-   [env:m5stack_unit_c6l_companion_radio_ble]
+   [env:m5stack_unit_c6l_companion_radio_ble_local]
+   extends = env:m5stack_unit_c6l_companion_radio_ble
    build_flags =
      ${env:m5stack_unit_c6l_companion_radio_ble.build_flags}
      -D WIFI_SSID='"YourNetwork"'
      -D WIFI_PWD='"YourPassword"'
-     ; optional: -D TCP_PORT=5000
+     -D TCP_PORT=5000
+     ; Smaller tables/queues (later -D wins over the overlay default; -w hides the redefinition warning)
+     -D MAX_CONTACTS=200
+     -D MAX_GROUP_CHANNELS=16
+     -D OFFLINE_QUEUE_SIZE=64
+     ; other overrides: a later -D replaces the overlay default.
+
    ```
+3. Run `./scripts/flash.sh`. It uses `firmware-local/` when it has images, otherwise `firmware/`, and prints which one. Override with `FIRMWARE_DIR=…`.
+4. On the device: **Settings → Interfaces → Mode → WiFi** (device reboots).
+5. Open **Settings → Interfaces → WiFi** for `IP:port` (default TCP port **5000**).
+6. Connect a MeshCore companion app over TCP to that address.
+7. Optional: **USB Debug** keeps USB/CDC while Mode is BLE or WiFi.
 
-   Or rebuild via `./scripts/setup-and-build.sh` after adding those `-D` flags to `overlay/variants/m5stack_unit_c6l/platformio.ini` / a local override.
-
-2. Flash the new companion image (`./scripts/flash.sh`).
-3. On the device: **Settings → Interfaces → Mode → WiFi** (device reboots).
-4. Open **Settings → Interfaces → WiFi** for `IP:port` (default TCP port **5000**).
-5. Connect a MeshCore companion app over TCP to that address.
-6. Optional: **USB Debug** keeps USB/CDC while Mode is BLE or WiFi.
-
-Without `WIFI_SSID` at build time, WiFi Mode shows `no SSID` / not connected.
+Without an SSID (neither `WIFI_SSID` at build time nor `wifi.ssid` set on the device), WiFi Mode shows `no SSID`.
 
 More detail: [`docs/index.html`](docs/index.html).
 
@@ -58,7 +62,7 @@ More detail: [`docs/index.html`](docs/index.html).
 | Path | Purpose |
 |------|---------|
 | `firmware/` | Prebuilt hybrid companion `.bin` + `-merged.bin` |
-| `scripts/flash.sh` | Flash / erase from `firmware/` |
+| `scripts/flash.sh` | Flash / erase from `firmware-local/` (your build) or `firmware/` |
 | `scripts/setup-and-build.sh` | Clone pin → overlay → patches → rebuild companion |
 | `overlay/` | Variant + SPI OLED driver |
 | `patches/` | Small MeshCore hooks |
@@ -76,3 +80,4 @@ I am **not** committing to heavy ongoing maintenance. **Forks are welcome**; PRs
 - This overlay: **MIT**
 - MeshCore: **MIT** — [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore)
 - Hardware: [M5Stack Unit C6L](https://docs.m5stack.com/en/unit/Unit_C6L)
+- [Upstream](https://github.com/gillesbolland/meshcore-m5stack-unit-c6l), from which this was forked to support 1.19 
