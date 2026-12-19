@@ -13,7 +13,7 @@ One firmware image: **BLE + USB + WiFi** (switch Mode on the OLED). This reposit
 ## Quick flash
 
 ```bash
-git clone https://github.com/davehope/meshcore-m5stack-unit-c6l.git
+git clone https://github.com/gillesbolland/meshcore-m5stack-unit-c6l.git
 cd meshcore-m5stack-unit-c6l
 ./scripts/flash.sh
 ```
@@ -80,4 +80,3 @@ I am **not** committing to heavy ongoing maintenance. **Forks are welcome**; PRs
 - This overlay: **MIT**
 - MeshCore: **MIT** — [meshcore-dev/MeshCore](https://github.com/meshcore-dev/MeshCore)
 - Hardware: [M5Stack Unit C6L](https://docs.m5stack.com/en/unit/Unit_C6L)
-- [Upstream](https://github.com/gillesbolland/meshcore-m5stack-unit-c6l), from which this was forked to support 1.19 
