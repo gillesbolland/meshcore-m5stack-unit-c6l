@@ -1,0 +1,412 @@
+--- a/variants/m5stack_unit_c6l/companion/UITask.cpp
++++ b/variants/m5stack_unit_c6l/companion/UITask.cpp
+@@ -6,13 +6,20 @@
+ #include "ui/RadioPresets.h"
+ #include "ui/TinyListDraw.h"
+ 
+-#if defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID)
++#if defined(ENABLE_WIFI_INTERFACE)
+   #include <WiFi.h>
+ #endif
+ 
+-#if defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID)
+-  #include <helpers/esp32/SerialWifiInterface.h>
++UITask ui_task(&board);
++
++#if defined(ENABLE_WIFI_INTERFACE)
++  #include <helpers/wifi/SerialWifiInterface.h>
+   extern SerialWifiInterface wifi_interface;
++  // Owned by companion main.cpp: SSID/password from prefs (CLI wifi.ssid / wifi.pwd)
++  // or the WIFI_SSID / WIFI_PWD build flags; wifi_enabled gates its reconnect loop.
++  extern char wifi_ssid[];
++  extern char wifi_pwd[];
++  extern bool wifi_enabled;
+ #ifndef TCP_PORT
+   #define TCP_PORT 5000
+ #endif
+@@ -27,14 +34,20 @@
+ }
+ #endif
+ 
+-void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs) {
++void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs,
++                   MultiSerialInterface* serial, BaseChatMesh* mesh, uint32_t ble_pin,
++                   const char* ver, const char* build_date) {
+   (void)sensors;
++  (void)mesh;
++  (void)ble_pin;
++  (void)ver;
++  (void)build_date;
++  _interfaceManager = serial;
+   _display = display;
+   _node_prefs = node_prefs;
+   _asleep = false;
+   _need_refresh = true;
+   _booted = false;
+-  _pending_channel = false;
+   _reboot_at = 0;
+   _last_activity = millis();
+   _gestures.reset();
+@@ -85,17 +98,16 @@
+   else disableUsb();
+ #endif
+ 
+-#if defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID)
++#if defined(ENABLE_WIFI_INTERFACE)
+   if (mode == 2) {
+     if (_c6l_board) _c6l_board->setInhibitSleep(true);
+     WiFi.mode(WIFI_STA);
+     WiFi.setAutoReconnect(true);
+     c6lEnsureWifiTcp();
+-  #ifdef WIFI_SSID
+-    if (WiFi.status() != WL_CONNECTED) {
+-      WiFi.begin(WIFI_SSID, WIFI_PWD);
++    if (wifi_ssid[0] && WiFi.status() != WL_CONNECTED) {
++      WiFi.begin(wifi_ssid, wifi_pwd);
+     }
+-  #endif
++    wifi_enabled = wifi_ssid[0] != 0;
+     enableWifi();
+   } else {
+     // Do not touch the WiFi driver unless it was started (BLE-only boot must stay off WiFi)
+@@ -125,46 +137,34 @@
+ #endif
+ }
+ 
+-void UITask::msgRead(int msgcount) {
++void UITask::onQueueSizeChanged(int msgcount) {
+   if (msgcount <= 0) {
+     _msgs.markAllRead();
+   }
+   _need_refresh = true;
+ }
+ 
+-bool UITask::isChannelName(const char* name) {
+-  if (!name) return false;
+-#ifdef MAX_GROUP_CHANNELS
+-  for (int i = 0; i < MAX_GROUP_CHANNELS; i++) {
+-    ChannelDetails ch;
+-    if (!the_mesh.getChannel(i, ch)) continue;
+-    if (ch.name[0] && strcmp(ch.name, name) == 0) return true;
+-  }
+-#endif
+-  return false;
+-}
+-
+-void UITask::newMsg(uint8_t path_len, const char* from_name, const char* text, int msgcount) {
+-  (void)path_len;
+-  (void)msgcount;
+-
+-  bool is_dm = true;
+-  if (_pending_channel) {
+-    is_dm = false;
+-    _pending_channel = false;
+-  } else if (isChannelName(from_name)) {
+-    is_dm = false;
+-  } else if (the_mesh.searchContactsByPrefix(from_name) == nullptr && from_name && from_name[0] == '#') {
+-    is_dm = false;
+-  }
++void UITask::onMessageRecv(mesh::Packet* pkt, const ContactInfo& from, uint8_t txt_type,
++                           uint32_t sender_timestamp, const char* text) {
++  (void)pkt;
++  (void)sender_timestamp;
++  // only text messages on the display, not CLI data
++  if (!(txt_type == TXT_TYPE_PLAIN || txt_type == TXT_TYPE_SIGNED_PLAIN)) return;
++  showMsg(from.name, from.id.pub_key, text, true);
++}
+ 
++void UITask::onChannelMessageRecv(mesh::Packet* pkt, ChannelDetails& channel_details, const char* text) {
++  (void)pkt;
++  showMsg(channel_details.name, NULL, text, false);
++}
++
++void UITask::showMsg(const char* from_name, const uint8_t* pub_key, const char* text, bool is_dm) {
+   _msgs.setPendingKind(is_dm);
+   _msgs.onNewMsg(from_name, text);
+ 
+   if (is_dm) {
+-    ContactInfo* c = the_mesh.searchContactsByPrefix(from_name);
+-    if (c) {
+-      _msgs.setPubPrefix(0, c->id.pub_key, 7);
++    if (pub_key) {
++      _msgs.setPubPrefix(0, pub_key, 7);
+     }
+     playMsgNotify();
+     wake(millis());
+@@ -174,9 +174,7 @@
+ }
+ 
+ void UITask::notify(UIEventType t) {
+-  if (t == UIEventType::channelMessage) {
+-    _pending_channel = true;
+-  }
++  (void)t;
+   _need_refresh = true;
+ }
+ 
+@@ -223,14 +221,14 @@
+ void UITask::captureCurrentFrame() {
+   SSD1306SPIDisplay* d = oled();
+   if (!d) return;
+-  _nav.paintFrame(d, _msgs, the_mesh, _connected, _node_prefs, _ui_prefs, true);
++  _nav.paintFrame(d, _msgs, the_mesh, hasConnection(), _node_prefs, _ui_prefs, true);
+   _slide.captureFrom(d);
+ }
+ 
+ void UITask::captureParentFrame() {
+   SSD1306SPIDisplay* d = oled();
+   if (!d) return;
+-  _nav.paintParentPreview(d, _msgs, the_mesh, _connected, _node_prefs, _ui_prefs);
++  _nav.paintParentPreview(d, _msgs, the_mesh, hasConnection(), _node_prefs, _ui_prefs);
+   _slide.captureTo(d);
+ }
+ 
+@@ -243,7 +241,7 @@
+   if (!_display || before == _nav.screen) return;
+   SSD1306SPIDisplay* d = oled();
+   if (!d) return;
+-  _nav.paintFrame(d, _msgs, the_mesh, _connected, _node_prefs, _ui_prefs, true);
++  _nav.paintFrame(d, _msgs, the_mesh, hasConnection(), _node_prefs, _ui_prefs, true);
+   _slide.captureTo(d);
+   _slide.playForward(d, FORWARD_SLIDE_MS);
+ }
+@@ -317,7 +315,7 @@
+   bool want_factory = false;
+   bool want_repeat = false;
+   bool applied_mode = false;
+-  if (_nav.handle(BtnEvent::Double, _msgs, the_mesh, _connected, now,
++  if (_nav.handle(BtnEvent::Double, _msgs, the_mesh, hasConnection(), now,
+                   _node_prefs, _ui_prefs, &need_reboot, &applied_preset, &want_advert,
+                   &want_factory, &want_repeat, &applied_mode)) {
+     // beep already played when blink started
+@@ -483,7 +481,7 @@
+     // Hold-back draws via tickHoldBack slide blit; avoid clobbering mid-slide.
+     return;
+   }
+-  _nav.render(_display, _msgs, the_mesh, _connected, _node_prefs, _ui_prefs);
++  _nav.render(_display, _msgs, the_mesh, hasConnection(), _node_prefs, _ui_prefs);
+   _need_refresh = false;
+ }
+ 
+@@ -552,7 +550,7 @@
+         bool need_reboot = false;
+         bool applied_preset = false;
+         // A single click while the factory-reset modal is up cancels it (handled in nav).
+-        _nav.handle(BtnEvent::Click, _msgs, the_mesh, _connected, now,
++        _nav.handle(BtnEvent::Click, _msgs, the_mesh, hasConnection(), now,
+                     _node_prefs, _ui_prefs, &need_reboot, &applied_preset);
+         navBeep();  // short tick for next-item / modal dismiss
+         _need_refresh = true;
+--- a/variants/m5stack_unit_c6l/companion/UITask.h
++++ b/variants/m5stack_unit_c6l/companion/UITask.h
+@@ -5,8 +5,8 @@
+ #include <helpers/ui/SSD1306SPIDisplay.h>
+ #include <helpers/SensorManager.h>
+ #include <helpers/MultiSerialInterface.h>
+-#include "../../../examples/companion_radio/NodePrefs.h"
+-#include "../../../examples/companion_radio/AbstractUITask.h"
++#include <helpers/CompanionNodePrefs.h>
++#include <helpers/ui/AbstractUITask.h>
+ #include "ui/ButtonGestures.h"
+ #include "ui/MessageRing.h"
+ #include "ui/DmNotifyLed.h"
+@@ -15,6 +15,7 @@
+ #include "ui/UiPrefs.h"
+ 
+ class M5StackUnitC6LBoard;
++class BaseChatMesh;
+ 
+ #ifdef PIN_BUZZER
+   #include <helpers/ui/buzzer.h>
+@@ -29,17 +30,25 @@
+  */
+ class UITask : public AbstractUITask {
+ public:
+-  UITask(M5StackUnitC6LBoard* board, MultiSerialInterface* serial)
+-    : AbstractUITask((mesh::MainBoard*)board, serial), _display(NULL), _c6l_board(board) {}
++  explicit UITask(M5StackUnitC6LBoard* board)
++    : AbstractUITask((mesh::MainBoard*)board), _display(NULL), _c6l_board(board) {}
+ 
+-  void begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs);
++  // Signature matches upstream companion main.cpp (MeshCore >= 1.18).
++  void begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* node_prefs,
++             MultiSerialInterface* serial, BaseChatMesh* mesh, uint32_t ble_pin,
++             const char* ver, const char* build_date);
+   void loop() override;
+ 
+   void notify(UIEventType t) override;
+-  void msgRead(int msgcount) override;
+-  void newMsg(uint8_t path_len, const char* from_name, const char* text, int msgcount) override;
++
++  // MeshEventListener (MyMesh -> UI)
++  void onMessageRecv(mesh::Packet* pkt, const ContactInfo& from, uint8_t txt_type,
++                     uint32_t sender_timestamp, const char* text) override;
++  void onChannelMessageRecv(mesh::Packet* pkt, ChannelDetails& channel_details, const char* text) override;
++  void onQueueSizeChanged(int msgcount) override;
+ 
+ private:
++  void showMsg(const char* from_name, const uint8_t* pub_key, const char* text, bool is_dm);
+   void wake(uint32_t now);
+   void sleepScreen();
+   void navBeep();
+@@ -63,7 +72,6 @@
+   void cancelHoldBack();
+   void tickHoldBack(bool pressed, uint32_t now);
+   void runPendingSelect(uint32_t now);
+-  bool isChannelName(const char* name);
+   SSD1306SPIDisplay* oled();
+ 
+   DisplayDriver* _display;
+@@ -85,7 +93,6 @@
+   uint32_t _last_activity = 0;
+   bool _need_refresh = true;
+   bool _booted = false;
+-  bool _pending_channel = false;
+   uint32_t _reboot_at = 0;
+ 
+   // Long-hold go-back slide (interruptible)
+@@ -101,3 +108,5 @@
+   static constexpr uint32_t HOLD_BACK_MIN_MS = 250;
+   static constexpr uint32_t FORWARD_SLIDE_MS = 280;
+ };
++
++extern UITask ui_task;  // defined in UITask.cpp; begin()/setListener() from companion main.cpp
+--- a/variants/m5stack_unit_c6l/companion/ui/ScreenNav.h
++++ b/variants/m5stack_unit_c6l/companion/ui/ScreenNav.h
+@@ -9,7 +9,7 @@
+ #include <helpers/AdvertDataHelpers.h>
+ #include <helpers/ContactInfo.h>
+ #include "../../../../examples/companion_radio/MyMesh.h"
+-#if defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID)
++#if defined(ENABLE_WIFI_INTERFACE)
+   #include <WiFi.h>
+ #endif
+ 
+@@ -149,22 +149,20 @@
+     flash_active = false;
+     modal = ModalKind::WifiStatus;
+     modal_cursor = 0;
+-#if !(defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID))
++#if !(defined(ENABLE_WIFI_INTERFACE))
+     (void)ui;
+     strncpy(flash_text, "no WiFi", sizeof(flash_text) - 1);
+-#elif !defined(WIFI_SSID)
+-    if (ui.serial_mode != 2)
+-      strncpy(flash_text, "Mode not WiFi", sizeof(flash_text) - 1);
+-    else
+-      strncpy(flash_text, "no SSID", sizeof(flash_text) - 1);
+ #else
+ #ifndef TCP_PORT
+     const int tcp_port = 5000;
+ #else
+     const int tcp_port = TCP_PORT;
+ #endif
++    extern char wifi_ssid[];  // companion main.cpp: prefs (wifi.ssid) or WIFI_SSID flag
+     if (ui.serial_mode != 2) {
+       strncpy(flash_text, "Mode not WiFi", sizeof(flash_text) - 1);
++    } else if (!wifi_ssid[0]) {
++      strncpy(flash_text, "no SSID", sizeof(flash_text) - 1);
+     } else if (WiFi.status() != WL_CONNECTED) {
+       strncpy(flash_text, "not connected", sizeof(flash_text) - 1);
+     } else {
+@@ -1327,7 +1325,7 @@
+       else
+         strncpy(lines[n], "LoRa", sizeof(lines[n]));
+       pl[n] = lines[n]; n++;
+-#if defined(ENABLE_WIFI_INTERFACE) || defined(WIFI_SSID)
++#if defined(ENABLE_WIFI_INTERFACE)
+       if (ui.serial_mode == 2 && WiFi.status() == WL_CONNECTED) {
+         IPAddress ip = WiFi.localIP();
+         snprintf(lines[n], sizeof(lines[n]), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+--- a/variants/m5stack_unit_c6l/repeater/UITask.cpp
++++ b/variants/m5stack_unit_c6l/repeater/UITask.cpp
+@@ -5,9 +5,12 @@
+ #include <Arduino.h>
+ #include <helpers/CommonCLI.h>
+ #include <M5StackUnitC6LBoard.h>
++#include <target.h>
+ 
+ extern M5StackUnitC6LBoard board;
+ 
++UITask ui_task(display);
++
+ #define AUTO_OFF_MILLIS      20000  // 20 seconds
+ #define BOOT_SCREEN_MILLIS   4000   // 4 seconds
+ #define SCROLL_SPEED_MS      150
+@@ -19,7 +22,9 @@
+ static unsigned long s_scroll_next = 0;
+ static bool s_scroll_paused = true;
+ 
+-void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version) {
++void UITask::begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version,
++                   const char* role_lbl) {
++  (void)role_lbl;
+   _prevBtnState = HIGH;
+   _auto_off = millis() + AUTO_OFF_MILLIS;
+   _node_prefs = node_prefs;
+--- a/variants/m5stack_unit_c6l/repeater/UITask.h
++++ b/variants/m5stack_unit_c6l/repeater/UITask.h
+@@ -13,7 +13,11 @@
+   void renderCurrScreen();
+ public:
+   UITask(DisplayDriver& display) : _display(&display) { _next_read = _next_refresh = 0; }
+-  void begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version);
++  // Signature matches upstream simple_repeater main.cpp (MeshCore >= 1.18).
++  void begin(NodePrefs* node_prefs, const char* build_date, const char* firmware_version,
++             const char* role_lbl = NULL);
+ 
+   void loop();
+-};
+\ No newline at end of file
++};
++
++extern UITask ui_task;
+\ No newline at end of file
+--- a/variants/m5stack_unit_c6l/target.h
++++ b/variants/m5stack_unit_c6l/target.h
+@@ -24,5 +24,11 @@
+ extern AutoDiscoverRTCClock rtc_clock;
+ extern SensorManager sensors;
+ 
++#if defined(DISPLAY_CLASS) && !defined(C6L_COMPANION_UI)
++  // Repeater UI (variants/m5stack_unit_c6l/repeater via -I). The companion UI is
++  // included from companion main.cpp instead (UITask.h -> MyMesh.h -> target.h cycle).
++  #include <UITask.h>
++#endif
++
+ bool radio_init();
+ mesh::LocalIdentity radio_new_identity();
+--- a/variants/m5stack_unit_c6l/platformio.ini
++++ b/variants/m5stack_unit_c6l/platformio.ini
+@@ -44,6 +44,7 @@
+ board_upload.maximum_size = 3145728 ; 0x300000 app0 in huge_app.csv
+ build_flags =
+   -I variants/m5stack_unit_c6l/companion
++  -D C6L_COMPANION_UI=1
+   ${m5stack_unit_c6l.build_flags}
+   ; US/Canada recommended preset (narrow mode)
+   -D LORA_FREQ=910.525
+@@ -78,6 +79,7 @@
+   -<../variants/m5stack_unit_c6l/repeater/*.cpp>
+   +<helpers/esp32/*.cpp>
+   -<helpers/esp32/ESPNOWRadio.cpp>
++  +<helpers/wifi/*.cpp>
+   +<helpers/ui/SSD1306SPIDisplay.cpp>
+   +<helpers/ui/buzzer.cpp>
+   +<../examples/companion_radio/*.cpp>
+@@ -92,6 +94,7 @@
+ extends = m5stack_unit_c6l
+ build_flags =
+   -I variants/m5stack_unit_c6l/companion
++  -D C6L_COMPANION_UI=1
+   ${m5stack_unit_c6l.build_flags}
+   -D LORA_FREQ=910.525
+   -D LORA_SF=7
+@@ -115,6 +118,7 @@
+   -<../variants/m5stack_unit_c6l/repeater/*.cpp>
+   +<helpers/esp32/*.cpp>
+   -<helpers/esp32/ESPNOWRadio.cpp>
++  +<helpers/wifi/*.cpp>
+   -<helpers/esp32/SerialBLEInterface.cpp>
+   +<helpers/ui/SSD1306SPIDisplay.cpp>
+   +<helpers/ui/buzzer.cpp>

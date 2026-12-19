@@ -1,6 +1,6 @@
 --- a/src/helpers/MultiSerialInterface.h
 +++ b/src/helpers/MultiSerialInterface.h
-@@ -90,6 +90,38 @@
+@@ -90,6 +90,38 @@ public:
      return false; 
    }
  

@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# Flash prebuilt hybrid companion firmware from firmware/ (no PlatformIO required).
+# Flash hybrid companion firmware (no PlatformIO required).
 # One image: BLE + USB + WiFi Mode (built from m5stack_unit_c6l_companion_radio_ble).
+# Images come from firmware-local/ (your own build via platformio.local.ini, git-ignored)
+# if it has any, otherwise from firmware/ (public prebuilt). Override with FIRMWARE_DIR=...
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-FIRMWARE_DIR="${REPO_ROOT}/firmware"
+if [ -z "${FIRMWARE_DIR:-}" ]; then
+  FIRMWARE_DIR="${REPO_ROOT}/firmware"
+  for f in "${REPO_ROOT}/firmware-local/"m5stack_unit_c6l_companion-*.bin; do
+    if [ -f "$f" ]; then FIRMWARE_DIR="${REPO_ROOT}/firmware-local"; break; fi
+  done
+fi
 
 CHIP=esp32c6
 FLASH_MODE=dio
@@ -128,7 +135,8 @@ usage() {
 Usage: $0 [--port PORT] [--update|--full|--erase] [--yes]
 
 Flashes the hybrid companion image (BLE + USB + WiFi Mode).
-Environment: PORT=/dev/...
+Uses firmware-local/ (local build) if present, else firmware/ (public prebuilt).
+Environment: PORT=/dev/...  FIRMWARE_DIR=/path/to/images
 EOF
 }
 
@@ -149,6 +157,7 @@ done
 if [ -z "$ACTION" ]; then
   print_download_hint
   echo "MeshCore Unit C6L companion flash  (esptool=$ESPTOOL_BIN)"
+  echo "Images from: ${FIRMWARE_DIR}"
   echo ""
   echo "  [1] Update (app only @ ${APP_OFF})"
   echo "  [2] Full flash (erase + merged @ ${MERGED_OFF})"
@@ -170,7 +179,7 @@ PORT_RESOLVED="$(pick_port)"
 echo "Using port: $PORT_RESOLVED"
 
 COMMON=(--chip "$CHIP" -p "$PORT_RESOLVED")
-FLASH_OPTS=(--flash-mode "$FLASH_MODE" --flash-freq "$FLASH_FREQ" --flash-size "$FLASH_SIZE")
+FLASH_OPTS=(--flash_mode "$FLASH_MODE" --flash_freq "$FLASH_FREQ" --flash_size "$FLASH_SIZE")
 
 run_cmd() {
   echo ""
@@ -181,7 +190,7 @@ run_cmd() {
 
 case "$ACTION" in
   erase)
-    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase-flash)
+    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase_flash)
     printf '%q ' "${CMD[@]}"; echo
     if [ "$ASSUME_YES" -eq 1 ] || { printf "Erase entire flash? [y/N] "; read -r a; [ "$a" = y ] || [ "$a" = Y ]; }; then
       run_cmd "${CMD[@]}"
@@ -193,7 +202,7 @@ case "$ACTION" in
       echo "No companion app firmware under $FIRMWARE_DIR (expected m5stack_unit_c6l_companion-*.bin)"
       exit 1
     fi
-    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write-flash "${FLASH_OPTS[@]}" "$APP_OFF" "$APP")
+    CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write_flash "${FLASH_OPTS[@]}" "$APP_OFF" "$APP")
     printf '%q ' "${CMD[@]}"; echo
     run_cmd "${CMD[@]}"
     ;;
@@ -203,8 +212,8 @@ case "$ACTION" in
       echo "No companion merged firmware under $FIRMWARE_DIR (expected m5stack_unit_c6l_companion-*-merged.bin)"
       exit 1
     fi
-    ERASE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase-flash)
-    WRITE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write-flash "${FLASH_OPTS[@]}" "$MERGED_OFF" "$MERGED")
+    ERASE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" erase_flash)
+    WRITE_CMD=("$ESPTOOL_BIN" "${COMMON[@]}" write_flash "${FLASH_OPTS[@]}" "$MERGED_OFF" "$MERGED")
     printf '%q ' "${ERASE_CMD[@]}"; echo
     printf '%q ' "${WRITE_CMD[@]}"; echo
     if [ "$ASSUME_YES" -eq 1 ] || { printf "Erase then write merged image? [y/N] "; read -r a; [ "$a" = y ] || [ "$a" = Y ]; }; then
